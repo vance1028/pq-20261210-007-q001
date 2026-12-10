@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { planIdentity, validatePlan } from '../protocol/plan.js';
 import { validateRecord } from '../protocol/trials.js';
+import { validateTrack } from '../protocol/trajectory.js';
 import { response } from '../protocol/wire.js';
 
 const source = fileURLToPath(new URL('native/instrument.c', import.meta.url));
@@ -94,4 +95,81 @@ export function payloadFor({ level, temperature, conductance }, variant = 1) {
     payload.writeUInt16BE(conductance * 2, 8);
   }
   return payload;
+}
+
+export function trackProbe(id, role, cost, level, temperature = 0, conductance = 0) {
+  const settings = { level, temperature, conductance };
+  return { id, role, cost, settings, reference: { level } };
+}
+
+export function trackRawPlan(options = {}) {
+  return {
+    schema: 1,
+    id: 'intake-trajectory',
+    payloadBytes: 12,
+    maxCost: 64,
+    minimum: { fit: 1, verify: 1 },
+    fields: [
+      { id: 'level', unit: 'mm', candidates: [
+        candidate('le-rule', 0, 'i16le'),
+        candidate('be-rule', 0, 'i16be'),
+        candidate('offset-rule', 4, 'i16be'),
+      ] },
+    ],
+    probes: [
+      trackProbe('origin', 'fit', 1, 0),
+      trackProbe('start-mark', 'fit', 1, 10),
+      trackProbe('low-a', 'fit', 1, 60),
+      trackProbe('low-b', 'fit', 1, 140),
+      trackProbe('high', 'fit', 2, 300),
+      trackProbe('fall-a', 'fit', 1, 180),
+      trackProbe('fall-b', 'fit', 1, 90),
+      trackProbe('hold-origin', 'verify', 1, 1),
+      trackProbe('check-up', 'verify', 2, 210),
+      trackProbe('check-down', 'verify', 2, 120),
+    ],
+    ...options,
+  };
+}
+
+export const makeTrackPlan = options => validatePlan(trackRawPlan(options));
+
+// mode: 'le' always little-endian; 'be' always big-endian;
+// 'switch' keeps the anchor little-endian and mirrors the word after any reversal;
+// 'unproven' models a partial capture whose arrival direction is not attributable:
+// each word is emitted little-endian so the alternative endian reading stays open.
+export function directionalPayload(level, { mode = 'switch', direction = 'anchor' } = {}) {
+  const payload = Buffer.alloc(12);
+  const bigEndian = mode === 'be' || (mode === 'switch' && direction === 'down');
+  if (bigEndian) payload.writeInt16BE(level, 0);
+  else payload.writeInt16LE(level, 0);
+  return payload;
+}
+
+export function trackCapture(plan, trajectories, { device = 'intake-02', build = 'c'.repeat(64) } = {}) {
+  const document = {
+    schema: 1,
+    device,
+    build,
+    plan: planIdentity(plan),
+    trajectories: trajectories.map(trajectory => ({
+      id: trajectory.id,
+      anchor: trajectory.anchor ?? null,
+      samples: trajectory.samples.map((sample, index) => {
+        const probe = plan.probes.find(item => item.id === sample.probe);
+        const direction = sample.direction ??
+          (index === 0 ? (trajectory.anchor === undefined ? 'up' : 'anchor') :
+            probe.settings.level > plan.probes.find(item => item.id === trajectory.samples[index - 1].probe)
+              .settings.level ? 'up' : 'down');
+        const payload = sample.payload ?? directionalPayload(probe.settings.level,
+          { mode: sample.mode ?? trajectory.mode ?? 'switch', direction });
+        return { probe: sample.probe, frame: response(index + 1, payload).toString('hex') };
+      }),
+    })),
+  };
+  return validateTrack(document, plan);
+}
+
+export function trackFrame(plan, probeId, level, direction, mode = 'switch') {
+  return response(1, directionalPayload(level, { mode, direction })).toString('hex');
 }

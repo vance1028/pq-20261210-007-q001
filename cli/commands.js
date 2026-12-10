@@ -1,13 +1,16 @@
 import { EvidenceArchive } from '../evidence/archive.js';
 import { exportTransfer, importTransfer, readTransfer, verifyTransfer } from '../evidence/transfer.js';
 import { analyze } from '../inference/solve.js';
+import { analyzeTrajectories } from '../inference/trajectory.js';
 import { compareCards, translate, translateFrame } from '../lab/cards.js';
+import { translateTrack, translateTrackFrame } from '../lab/track-cards.js';
 import { recommend } from '../lab/suggest.js';
 import { explainCandidate, coverageReport } from '../lab/explain.js';
 import { compareWitness } from '../lab/witness.js';
 import { acquireTrusted } from '../protocol/acquire.js';
 import { readPlan } from '../protocol/plan.js';
 import { readRecord } from '../protocol/trials.js';
+import { readTrack } from '../protocol/trajectory.js';
 import { check, digest, label } from '../protocol/rules.js';
 
 const synopsis = `Flowglass 巡检采集器校验台
@@ -28,8 +31,15 @@ node cli/main.js --archive DIRECTORY compare OLD_CARD_DIGEST NEW_CARD_DIGEST
 node cli/main.js --archive DIRECTORY export CARD_DIGEST
 node cli/main.js --archive DIRECTORY verify PACKAGE
 node cli/main.js --archive DIRECTORY import PACKAGE
+node cli/main.js --archive DIRECTORY submit-track PLAN TRACK_CAPTURE
+node cli/main.js --archive DIRECTORY analyze-track TRACK_CAPTURE_DIGEST...
+node cli/main.js --archive DIRECTORY issue-track TRACK_CAPTURE_DIGEST...
+node cli/main.js --archive DIRECTORY track-trial TRACK_CAPTURE_DIGEST TRAJECTORY PROBE
+node cli/main.js --archive DIRECTORY read-track TRACK_CARD_DIGEST DIRECTION PAYLOAD_HEX
+node cli/main.js --archive DIRECTORY read-track-frame TRACK_CARD_DIGEST BUILD_DIGEST DIRECTION FRAME_HEX
 
 acquire-trusted 只启动本地可信的台架程序。
+DIRECTION 为 anchor、up 或 down；终点单帧读取须由来件方向选择已独立验证的读法。
 `;
 
 export function help() {
@@ -45,6 +55,32 @@ async function acquire(vault, [program, device, planPath, ...probes]) {
 async function submit(vault, [planPath, capturePath]) {
   const plan = await readPlan(planPath);
   return vault.submit(plan, await readRecord(capturePath, plan));
+}
+
+async function submitTrack(vault, [planPath, capturePath]) {
+  const plan = await readPlan(planPath);
+  return vault.submitTrack(plan, await readTrack(capturePath, plan));
+}
+
+async function trackAnalysis(vault, materials) {
+  const { plan, record } = await vault.loadTracks(materials);
+  return analyzeTrajectories(plan, record);
+}
+
+async function trackReading(vault, [id, direction, bytes]) {
+  const { plan, card } = await vault.useTrackCard(id);
+  return translateTrack(plan, card, bytes, direction);
+}
+
+async function framedTrackReading(vault, [id, build, direction, bytes]) {
+  const { plan, card } = await vault.useTrackCard(id);
+  return translateTrackFrame(plan, card, bytes, build, direction);
+}
+
+async function trackTrial(vault, [id, trajectory, probe]) {
+  label(trajectory, 'trajectory');
+  label(probe, 'probe');
+  return vault.trackTrial(id, trajectory, probe);
 }
 
 async function listing(vault, [device, plan]) {
@@ -124,6 +160,12 @@ const table = new Map([
   ['export', { min: 1, max: 1, execute: (vault, [id]) => exportTransfer(vault, id) }],
   ['verify', { min: 1, max: 1, execute: verifyPackage }],
   ['import', { min: 1, max: 1, execute: importPackage }],
+  ['submit-track', { min: 2, max: 2, execute: submitTrack }],
+  ['analyze-track', { min: 1, max: 32, execute: trackAnalysis }],
+  ['issue-track', { min: 1, max: 32, execute: (vault, ids) => vault.issueTrack(ids) }],
+  ['track-trial', { min: 3, max: 3, execute: trackTrial }],
+  ['read-track', { min: 3, max: 3, execute: trackReading }],
+  ['read-track-frame', { min: 4, max: 4, execute: framedTrackReading }],
 ]);
 
 export async function run(args) {
