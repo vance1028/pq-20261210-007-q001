@@ -1,0 +1,13 @@
+{
+  "name": "flowglass-lab",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": "24.22.2", "npm": "11.19.1" },
+  "packageManager": "npm@11.19.1",
+  "scripts": {
+    "build": "node --check cli/main.js && node --check cli/commands.js && node --check evidence/archive.js && node --check evidence/transfer.js && node --check inference/encoding.js && node --check inference/solve.js && node --check lab/cards.js && node --check lab/suggest.js && node --check lab/explain.js && node --check lab/witness.js && node --check lab/budget.js && node --check protocol/acquire.js && node --check protocol/coverage.js && node --check protocol/plan.js && node --check protocol/rules.js && node --check protocol/trials.js && node --check protocol/wire.js",
+    "test": "node --test tests/*.test.js",
+    "acceptance": "node fixtures/acceptance.js"
+  }
+}
